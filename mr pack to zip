@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MRPack to ZIP Converter (Minecraft Edition)</title>
+    <!-- Load Minecraft-style Pixel Font -->
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load JSZip for reading and creating ZIP files -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script>
+        // Configure Tailwind to use the Press Start 2P font and Minecraft-inspired colors
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Press Start 2P"', 'cursive', 'monospace'],
+                    },
+                    colors: {
+                        minecraft: {
+                            bg: '#1a1a1a',
+                            block: '#3c3c3c',
+                            shadow: '#0d0d0d',
+                            accent: '#3eff3e', // Bright neon green
+                            modrinth: '#17c95e',
+                            danger: '#ff3e3e', // Red for errors
+                            progress: '#22c55e', // Green for progress
+                        }
+                    }
+                },
+            }
+        }
+    </script>
+    <style>
+        /* Custom styles to enforce the pixelated look and readability */
+        body {
+            font-family: 'Press Start 2P', cursive, monospace;
+            background-color: #1a1a1a;
+        }
+
+        .minecraft-card {
+            background-color: #3c3c3c;
+            box-shadow: 6px 6px 0px 0px #0d0d0d;
+            border: 4px solid #0d0d0d;
+            border-radius: 0;
+        }
+        
+        /* Adjust font sizes for the pixel font to be readable */
+        .text-3xl { font-size: 1.5rem; }
+        .text-lg { font-size: 0.875rem; }
+        .text-base { font-size: 0.75rem; }
+        .text-sm { font-size: 0.6rem; }
+        .text-xs { font-size: 0.5rem; }
+
+        /* Ensure link/button hover effects match the theme */
+        .hover\:bg-modrinth:hover {
+            background-color: #14a84e; 
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4 bg-minecraft-bg">
+
+    <div class="w-full max-w-lg minecraft-card p-8 space-y-6">
+        <header class="text-center">
+            <h1 class="text-3xl font-bold text-minecraft-accent flex items-center justify-center space-x-2">
+                <!-- Simple Block/Creeper Head Icon (re-styled) -->
+                <svg class="w-8 h-8 text-minecraft-accent" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.18 17.51a.637.637 0 01-.62.593H7.44a.637.637 0 01-.62-.593V6.49a.637.637 0 01.62-.593h9.32a.637.637 0 01.62.593v11.02zM12 4.414c-3.116 0-5.635 2.519-5.635 5.635s2.519 5.635 5.635 5.635 5.635-2.519 5.635-5.635S15.116 4.414 12 4.414zM12 5.67c2.42 0 4.39 1.97 4.39 4.39s-1.97 4.39-4.39 4.39-4.39-1.97-4.39-4.39 1.97-4.39 4.39-4.39z"/>
+                </svg>
+                <span>MRPack to ZIP</span>
+            </h1>
+            <p class="text-sm text-gray-400 mt-2">MODPACK ASSEMBLY UTILITY v1.3 - STABILITY PATCH</p>
+        </header>
+
+        <!-- File Input Area -->
+        <div id="fileInputArea" class="border-2 border-dashed border-minecraft-accent/50 rounded-none p-6 text-center hover:border-minecraft-accent transition duration-300">
+            <label for="mrpackFile" class="cursor-pointer">
+                <p class="text-lg font-medium text-white mb-2 text-input-label">Click to UPLOAD .MRPACK FILE</p>
+                <input type="file" id="mrpackFile" accept=".mrpack" class="hidden" onchange="processFile(this.files)">
+                <span id="fileNameDisplay" class="text-sm text-gray-400 block">NO FILE SELECTED.</span>
+            </label>
+        </div>
+        
+        <!-- Progress Bar and Status -->
+        <div id="progressContainer" class="hidden space-y-2">
+            <p id="progressStatus" class="text-base text-white text-center">INITIALIZING...</p>
+            <div class="w-full bg-minecraft-block border-2 border-minecraft-shadow h-6">
+                <div id="progressBar" class="h-full bg-minecraft-progress transition-all duration-300" style="width: 0%;"></div>
+            </div>
+            <p id="subStatus" class="text-xs text-gray-400 text-center min-h-[1rem]"></p>
+        </div>
+
+        <!-- Status Message and Download Section -->
+        <div id="statusMessage" class="text-center font-medium min-h-[2rem]">
+            <!-- Messages (success/error) will appear here -->
+        </div>
+
+        <div id="downloadContainer" class="text-center">
+            <!-- Download button will appear here -->
+        </div>
+
+    </div>
+
+    <script>
+        const statusMessage = document.getElementById('statusMessage');
+        const fileNameDisplay = document.getElementById('fileNameDisplay');
+        const downloadContainer = document.getElementById('downloadContainer');
+        const progressContainer = document.getElementById('progressContainer');
+        const progressStatus = document.getElementById('progressStatus');
+        const progressBar = document.getElementById('progressBar');
+        const subStatus = document.getElementById('subStatus');
+        const fileInputArea = document.getElementById('fileInputArea');
+
+        const MAX_CONCURRENT_DOWNLOADS = 5;
+        const MAX_RETRIES = 3;
+
+        /**
+         * Sets the visible status and progress bar value.
+         * @param {string} status Main status message.
+         * @param {string} sub Sub-status (e.g., current file name).
+         * @param {number} percent Progress percentage (0-100).
+         */
+        function updateStatus(status, sub, percent = 0) {
+            progressStatus.textContent = status.toUpperCase();
+            subStatus.textContent = sub.toUpperCase();
+            progressBar.style.width = `${Math.floor(percent)}%`;
+            progressContainer.classList.remove('hidden');
+        }
+
+        function resetUI() {
+            statusMessage.innerHTML = '';
+            downloadContainer.innerHTML = '';
+            progressContainer.classList.add('hidden');
+            fileNameDisplay.textContent = 'NO FILE SELECTED.';
+            fileInputArea.classList.remove('hidden');
+        }
+
+        /**
+         * Worker function to download a single file with retries.
+         * @param {object} file - The file object from the manifest.
+         * @param {object} newZip - The JSZip instance to add the file to.
+         * @returns {Promise<boolean>} True if download was successful, false otherwise.
+         */
+        async function downloadFileWithRetries(file, newZip) {
+            const url = file.downloads[0];
+            const targetPath = file.path;
+            
+            for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+                try {
+                    const response = await fetch(url);
+                    if (!response.ok) {
+                        throw new Error(`HTTP ERROR ${response.status}`);
+                    }
+                    const blob = await response.arrayBuffer();
+                    
+                    // Add the downloaded file to the new ZIP at the correct path
+                    newZip.file(targetPath, blob);
+                    return true; // Success
+                } catch (e) {
+                    const errorDetail = e.message.toUpperCase();
+                    console.warn(`DOWNLOAD FAILED FOR ${targetPath} (ATTEMPT ${attempt + 1}): ${errorDetail}`);
+
+                    if (attempt < MAX_RETRIES - 1) {
+                        // Exponential backoff
+                        const delay = 1000 * Math.pow(2, attempt);
+                        subStatus.textContent = `RETRYING ${targetPath.substring(targetPath.lastIndexOf('/') + 1)} IN ${delay / 1000}S...`;
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                    }
+                }
+            }
+            // All retries failed
+            return false;
+        }
+
+
+        async function processFile(files) {
+            resetUI();
+
+            if (files.length === 0) return;
+
+            const file = files[0];
+            const originalFileName = file.name;
+            fileNameDisplay.textContent = originalFileName.toUpperCase();
+            fileInputArea.classList.add('hidden'); // Hide input during processing
+
+            if (!originalFileName.toLowerCase().endsWith('.mrpack')) {
+                statusMessage.innerHTML = `<p class="text-minecraft-danger">
+                    <span class="text-lg">❌</span> ERROR: NOT A VALID .MRPACK FILE.
+                </p>`;
+                fileInputArea.classList.remove('hidden');
+                return;
+            }
+
+            // --- Phase 1: Read and Parse Manifest ---
+            updateStatus('PHASE 1/3: READING MODPACK MANIFEST', 'LOADING FILE INTO MEMORY...', 5);
+            
+            let originalZip;
+            let manifest;
+            try {
+                originalZip = await JSZip.loadAsync(file);
+                const manifestFile = originalZip.file("modrinth.index.json");
+                if (!manifestFile) {
+                    throw new Error("Missing 'modrinth.index.json' in modpack.");
+                }
+                const manifestJson = await manifestFile.async("string");
+                manifest = JSON.parse(manifestJson);
+            } catch (e) {
+                statusMessage.innerHTML = `<p class="text-minecraft-danger">
+                    <span class="text-lg">❌</span> ERROR READING FILE: INVALID MODPACK STRUCTURE.
+                </p><p class="text-xs text-gray-400 mt-2">DETAIL: ${e.message.toUpperCase()}</p>`;
+                fileInputArea.classList.remove('hidden');
+                console.error(e);
+                return;
+            }
+
+            const filesToDownload = manifest.files.filter(f => {
+                const clientEnv = f.env?.client?.toLowerCase();
+                return clientEnv !== 'unsupported';
+            });
+            const totalFiles = filesToDownload.length;
+            if (totalFiles === 0) {
+                 statusMessage.innerHTML = `<p class="text-minecraft-danger">
+                    <span class="text-lg">❌</span> ERROR: NO DOWNLOADABLE CLIENT FILES FOUND.
+                </p>`;
+                fileInputArea.classList.remove('hidden');
+                return;
+            }
+
+            // --- Phase 2: Download External Mods and Assemble New ZIP ---
+            updateStatus('PHASE 2/3: DOWNLOADING MODS', `0/${totalFiles} FILES DOWNLOADED.`, 10);
+
+            const newZip = new JSZip();
+            let downloadsCompleted = 0;
+            let downloadFailedCount = 0;
+
+            // 1. Add overrides and existing files first
+            originalZip.forEach((relativePath, zipEntry) => {
+                if (relativePath !== "modrinth.index.json" && !zipEntry.dir) {
+                    newZip.file(relativePath, zipEntry.async('arraybuffer'));
+                }
+            });
+
+            // 2. Implement Concurrency Queue
+            const filePromises = [];
+            const runningPromises = [];
+
+            for (const file of filesToDownload) {
+                const promise = (async () => {
+                    const success = await downloadFileWithRetries(file, newZip);
+                    if (success) {
+                        downloadsCompleted++;
+                    } else {
+                        downloadFailedCount++;
+                    }
+
+                    // Update progress status based on all started files, not just finished ones
+                    const percent = 10 + Math.floor((downloadsCompleted + downloadFailedCount) / totalFiles * 70);
+                    updateStatus('PHASE 2/3: DOWNLOADING MODS', 
+                        `${downloadsCompleted}/${totalFiles} DOWNLOADED. ${downloadFailedCount} FAILED.`, 
+                        percent);
+                    
+                    return success;
+                })();
+
+                // Add promise to the list of all files
+                filePromises.push(promise);
+                // Add promise to the currently running tasks list
+                runningPromises.push(promise);
+
+                // If we reach the concurrency limit, wait for the first running promise to finish
+                if (runningPromises.length >= MAX_CONCURRENT_DOWNLOADS) {
+                    await Promise.race(runningPromises);
+                    // Remove the finished promise from runningPromises
+                    const index = runningPromises.findIndex(p => p === Promise.race(runningPromises));
+                    if (index > -1) {
+                        runningPromises.splice(index, 1);
+                    }
+                }
+            }
+            
+            // Wait for any remaining downloads to complete
+            await Promise.allSettled(runningPromises);
+
+
+            // --- Phase 3: Generate Final ZIP and Download Link ---
+            updateStatus('PHASE 3/3: COMPRESSING FINAL ZIP', 'GENERATING ARCHIVE. PLEASE WAIT.', 85);
+
+            const finalZipBlob = await newZip.generateAsync({ type: "blob" }, (metadata) => {
+                if (metadata.percent > 0) {
+                    const percent = 85 + Math.floor(metadata.percent * 0.15); // Scale from 85% to 100%
+                    updateStatus('PHASE 3/3: COMPRESSING FINAL ZIP', `ZIP PROGRESS: ${Math.floor(metadata.percent)}%`, percent);
+                }
+            });
+
+            const newFileName = originalFileName.replace(/\.mrpack$/i, '.zip').toUpperCase();
+            const fileURL = URL.createObjectURL(finalZipBlob);
+
+            // 4. Create the download link/button
+            const downloadButton = document.createElement('a');
+            downloadButton.href = fileURL;
+            downloadButton.download = newFileName;
+            downloadButton.className = 'inline-flex items-center justify-center px-6 py-3 border border-transparent text-base font-medium rounded-md shadow-lg text-white bg-minecraft-accent hover:bg-modrinth focus:outline-none focus:ring-4 focus:ring-minecraft-accent/50 transition duration-150 ease-in-out';
+            downloadButton.style.boxShadow = '3px 3px 0px 0px #0d0d0d';
+            downloadButton.style.borderRadius = '0.25rem';
+            downloadButton.innerHTML = `
+                <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                DOWNLOAD ${newFileName}
+            `;
+            
+            downloadContainer.appendChild(downloadButton);
+
+            // 5. Display final message
+            progressContainer.classList.add('hidden');
+            let finalMessage = `<p class="text-minecraft-accent">
+                <span class="text-lg">✅</span> ASSEMBLY COMPLETE! ${downloadsCompleted} FILES DOWNLOADED.
+            </p>`;
+            if (downloadFailedCount > 0) {
+                finalMessage += `<p class="text-minecraft-danger text-sm mt-2">
+                    <span class="text-base">⚠️</span> WARNING: ${downloadFailedCount} FILES FAILED TO DOWNLOAD AND ARE MISSING.
+                </p>`;
+            }
+            statusMessage.innerHTML = finalMessage;
+            fileInputArea.classList.remove('hidden'); // Show input area again for next upload
+        }
+    </script>
+</body>
+</html>
